@@ -1,65 +1,37 @@
-//+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Macro to calculate average ADC value, checking battery voltage alarm and value for battery bar
-// For minBat do not under default value in config file because arduino will be more unstable.
-// About 16%(presumed)of battery is enough to landing ASAP
-//+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// Integer moving-average battery voltage monitor with 0.2V hysteresis
+// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 void batteryCheck() {
+  total -= readings[readIndex];
+  readings[readIndex] = read_adc(7);
+  total += readings[readIndex];
+  readIndex = (readIndex + 1) & (numReadings - 1);
 
-  // Subtract the last reading:
-  total = total - readings[index];
+  uint16_t average = total >> 3;
 
-  // Read from adc input:
-  readings[index] = read_adc(7);
+  // Rounded integer voltage in 0.1V units (e.g., 42 = 4.2V)
+  uint32_t num = (uint32_t)average * VCC_X10 * (R1_KOHM + R2_KOHM) + (511UL * R2_KOHM);
+  uint32_t den = 1023UL * R2_KOHM;
+  batt_volt = (uint16_t)(num / den) + corr_volt;
 
-  // Add reading to total:
-  total = total + readings[index];
-
-  // Advance to the next position in the array:
-  index = index + 1;
-
-  // If we're at the end of the array...
-  if (index >= numReadings)
-
-    // ...wrap around to the beginning:
-    index = 0;
-
-  // Calculate the average:
-  average = total / numReadings;
-
-  // Mapping battery voltage from average from 0 to 5V
-  pin_batt_read = map(average, 0, 1023, 0, 500);
-
-  // Calculating correct voltage value through voltage divider
-  // Result = 2 digits with 2 decimal (eg 72 = 7.2V)
-  batt_volt = (pin_batt_read * res_calc / 10) + corr_volt;
-
-
-  //Serial.println (batt_volt);
-
-  // Mapping voltage for drawing battery bar
-  perc_batt = map(batt_volt, minBat, maxBat, 1, 10);
-  perc_batt = constrain(perc_batt, 1, 10);
-
-
-  //Serial.println (perc_batt);
-
-  // Low battery beep alarm
-  //if (perc_batt <= 1 || battStatus == 0) {
-  if (perc_batt <= 1 ) {
-
-    // Set byte 0 to mantain battery alarm even voltage floating +/- on minBat value
-    battStatus = 0;
-
-    // Set value to mantain battery bar to min value even voltage is under minBat
+  if (maxBat > minBat) {
+    int32_t mapped = ((int32_t)batt_volt - minBat) * 9L / (maxBat - minBat) + 1L;
+    perc_batt = (uint8_t)constrain(mapped, 1L, 10L);
+  } else {
     perc_batt = 1;
-
-    // Recall pulse for buzzer
-    beep();
   }
 
-  // Buzzer alarm OFF
-  else {
-    //PORTD &= ~_BV(buzzer);
-    noTone(buzzer);    
+  if (batt_volt <= minBat) {
+    battAlarmActive = true;
+  } else if (batt_volt >= (minBat + 2)) {
+    battAlarmActive = false;
+  }
+
+  if (battAlarmActive) {
+    perc_batt = 1;
+    beep();
+  } else {
+    pulseBuzzer = 0;
+    setBuzzerState(false);
   }
 }

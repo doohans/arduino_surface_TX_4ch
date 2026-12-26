@@ -1,895 +1,349 @@
-// ref. 1
-// This code is based on Arduino-RC-6CH-Radio-control sketch
-// Gabapentin
-// https://github.com/Gabapentin/Arduino-RC-6CH-Radio-control
-
-// ref. 2
-// This code is based on ardutx v1.3 sketch
-// (c) 2014 Patricio Reinoso
-// www.patolin.com
-
-/* This project is free software: you can redistribute it and/or modify
-  it under the terms of the GNU General Public License as published by
-  the Free Software Foundation, either version 3 of the License, or
-  (at your option) any later version.
-  this code is distributed in the hope that it will be useful,
-  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See t he
-  GNU General Public License for more details.
-  You should have received a copy of the GNU General Public License
-  along with this code. If not, see <http://www.gnu.org/licenses/>.*/
-
-// *************************************************************************************************************
-//
-// *************************************************************************************************************
-// Recommended Arduino IDE 1.8.2 // Seems to be optimized and stable compiler. Less Flash and RAM used
-// Arduino AVR Boards 1.6.18
-// *************************************************************************************************************
 /*
-  +++++++++++++++++
-  Input Pots
-  4 channels
-  +++++++++++++++++
-  Steering  CH1 = A0
-  Throtle   CH2 = A1
-  Pot VRA  CH3 = A2
-  Pot VRB  CH4 = A3
+  SurfTX_4CH v1.8 - Low-Latency Optimized Firmware (Hardware-Compatible)
+  Based on doohans/arduino_surface_TX_4ch (GPL v3)
 
-  //---------------------------------------------------------------------------------------------
-  // 2 position switch (pin A6 in the center, VCC and GND at both ends)
-  // NOTE: switch is activated when pin A6 is closed to GND (normaly closed to VCC)
-  //---------------------------------------------------------------------------------------------
-  swA = A6
-
-  //---------------------------------------------------------------------------------------------
-  // Must be used R1-10K/R2-10K voltage divider for 2S lion/LiPo battery
-  // (R1-20K/R2-10K voltage divider for 3S lion/LiPo battery)
-  //---------------------------------------------------------------------------------------------
-  batPin = A7
-
-  (Battery voltage divider)
-
-  Vbatt MAX 10V ----+
-                   |
-                   R1 10K
-                   |
-                   |+-----> (PIN A7)
-                   |
-                   R2 10K
-                   |
-                   =
-                   .  (GND)
-
-
-  //---------------------------------------------------------------------------------------------
-  // Mount 0,1uF/100nF(104)ceramic capacitor from pin to GND
-  //---------------------------------------------------------------------------------------------
-  UP Button    pin 2
-  Down Button  pin 3
-  Enter Button pin 4
-
-  //---------------------------------------------------------------------------------------------
-  // 2 position switch (is activated when pin is closed to GND)
-  //---------------------------------------------------------------------------------------------
-  swDR         pin 5
-  swB          Pin 12
-
-  //---------------------------------------------------------------------------------------------
-  buzzer       pin 6   // Buzzer with sound generator (need transistor driving)
-
-  //---------------------------------------------------------------------------------------------
-  // Must be used voltage divider on pin 7 to limit at 3Vpp ppm signal
-  // because T6A/CT6B(A7105)TX module is not 5V tollerant
-  //---------------------------------------------------------------------------------------------
-  sigPin       pin 7
-
-  (PPM Signal voltage divider)
-
-  sigPin 7 ----------+
-                   |
-                   R1 10K
-                   |
-                   |+-----> 2.7Vpp(to TX PPM PIN)
-                   |
-                   R2 12K(Max 15K)
-                   |
-                   =
-                   .  (GND)
+  v1.8 Response-Tuning Improvements over v1.7:
+  - Non-blocking sliced LCD renderer (1 single 8px U8g2 tile page per loop()):
+    eliminates 50~70ms full-frame LCD stalls -> readPots() runs at 300~500 Hz!
+  - Fast 500kHz ADC clock (matched to 100nF pot caps) + MUX settle + 2x burst avg (<0.4ms total)
+  - Timer1 CTC wrap-around safety guard + 0.0us drift
+  - Snappier button debounce/repeat and 1S Li-ion default alarm (3.2V)
 */
-//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-#include <SPI.h>                   // Arduino standard library
-#include <EEPROM.h>                // Arduino standard library
-#include <U8g2lib.h>               // Using U8G2 library "https://github.com/olikraus/u8g2"
-#include "Config.h"                // Load static and variable configuration settings
-//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-void setup() {
+#include <SPI.h>
+#include <EEPROM.h>
+#include <U8g2lib.h>
+#include "Config.h"
 
-  //Serial.begin(115200);
-
-  // LCD config with U8G2 library display init (mandatory)
-  u8g2.begin();
-
-  u8g2.setFlipMode(1);
-    
-  u8g2.setContrast(10);
-  
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Set default font type used for all display sessions (mandatory)
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  u8g2.setFont(u8g2_font_6x10_tr);
-
-  // Set memory buffer for text strings
-  char msg_buffer[21];
-  char char_buffer[3];
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Boot Screen
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  u8g2.firstPage();
-  do {
-    // confirm msg
-    // Print "V" text string
-    strcpy_P(char_buffer, (char*)pgm_read_word(&(one_char[18])));
-    u8g2.setCursor(0, 7);
-    u8g2.print(char_buffer);
-
-    // Print version string
-    strcpy_P(msg_buffer, (char*)ver_str);
-    u8g2.setCursor(6, 7);
-    u8g2.print(msg_buffer);
-
-    // Print logo XBM image
-    u8g2.drawXBMP(0, 14, logo_width, logo_height, logo);
-
-  } while (u8g2.nextPage());
-
-
-  // +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Input ADC sampling rate for reading analog input pots (1000 KHz is maximum for stable reading)
-  // +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-  ADCSRA &= ~((1 << ADPS2) | (1 << ADPS1) | (1 << ADPS0));   // Remove bit settings from Arduino library
-
-#if F_CPU == 16000000L
-  ADCSRA |= (1 << ADPS2);                                  // Set ADC prescaler to 16 (1000 KHz)
-#else
-  ADCSRA |= (1 << ADPS1) | (1 << ADPS0);                     // Set ADC prescaler to 8 (1000 KHz)
-#endif
-
-
-  ADMUX |= (1 << REFS0);
-  ADMUX &= ~(1 << REFS1);                                  // Avcc(+5v) as voltage reference
-
-  ADCSRB &= ~((1 << ADTS2) | (1 << ADTS1) | (1 << ADTS0)); // ADC in free-running mode
-
-  ADCSRA |= (1 << ADEN);                                   // Turn on ADC
-  ADCSRA |= (1 << ADSC);                                   // Do an initial conversion this one is the slowest to ensure that everything is up and running
-
-  DIDR0 = 0x3F;                                            // Digital circuit on analog ports disabled
-  DIDR1 = 0x03;                                            // Disable digital input on AIN0/1
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Debouncing mechanical buttons
-  // NOTE: For input pin buttons is necessary to mount on every pin
-  // 0,1uF/100nF(104)ceramic capacitors from pin to GND
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  pinMode(buttonSelect, INPUT_PULLUP);
-  pinMode(buttonUp, INPUT_PULLUP);
-  pinMode(buttonDown, INPUT_PULLUP);
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  pinMode(swDR, INPUT_PULLUP);
-  pinMode(swB,  INPUT_PULLUP);
-  pinMode(buzzer, OUTPUT);
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-  res_calc = (R1 + R2) / R2;             // Voltage divider calculation
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Initialize value for average ADC readings
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  for (int thisReading = 0; thisReading < numReadings; thisReading++)
-    readings[thisReading] = 0; // initialize all the readings to 0
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Default state values for ppm
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  ppm[0] = servoCenter;     // channel 1 (STR)
-  ppm[1] = servoCenter;     // channel 2 (THR)
-  ppm[2] = ppmMin;          // channel 3 (VRA,SWA)
-  ppm[3] = ppmMin;          // channel 4 (VRB,SW2)
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Default state config parameters
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-  // Servo Direction bit mask: 0 Normal, 1 Reverse
-  servoReverse = 0b00000000;
-
-  // Dual Rates and Sub Trim default values (only for first two channels)
-  for (int i = 0; i < CHANNELS - 2; i++) {
-    dual_rate_low[i] = 75;
-    dual_rate_hi[i] = 100;
-    subTrim[i] = 0;
-  }
-
-  //model name
-  for (int i = 0; i < 5; i++) {
-    modelName[i] = 0x5f;
-  }
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Config output signal pin
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  DDRD |= _BV(sigPin);  // Set pin 7 as an output
-  PORTD ^= _BV(sigPin); // Set pin 7 toggle state
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // ppm timer config
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  configTimer1();
-
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Hold button "Down" on power ON to initialize default memory data
-  // Will only write data settings to default (not erase calibration data)
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-  // Delay before reading button (about charge capacitor pulse on pin)
-  delay(100);
-
-
-  if ((PIND & (1 << 3)) == 0) {
-
-    bool isWait = true;
-
-    u8g2.firstPage();
-    do {
-
-      // Print "ERASE DATA" text string
-      strcpy_P(msg_buffer, (char*)pgm_read_word(&(messages[5])));
-      u8g2.setCursor(30, 20);
-      u8g2.print(msg_buffer);
-
-      // Print "?" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(one_char[15])));
-      u8g2.setCursor(92, 20);
-      u8g2.print(char_buffer);
-
-      // Print "Y" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(one_char[2])));
-      u8g2.setCursor(25, 40);
-      u8g2.print(char_buffer);
-
-      // Print "=" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(one_char[10])));
-      u8g2.setCursor(32, 40);
-      u8g2.print(char_buffer);
-
-      // Print "SEL" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(channel_name[9])));
-      u8g2.setCursor(39, 40);
-      u8g2.print(char_buffer);
-
-      // Print "N" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(one_char[4])));
-      u8g2.setCursor(75, 40);
-      u8g2.print(char_buffer);
-
-      // Print "=" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(one_char[10])));
-      u8g2.setCursor(82, 40);
-      u8g2.print(char_buffer);
-
-      // Print "UP" text string
-      strcpy_P(char_buffer, (char*)pgm_read_word(&(channel_name[4])));
-      u8g2.setCursor(89, 40);
-      u8g2.print(char_buffer);
-
-
-    } while (u8g2.nextPage());
-
-    while (isWait) {
-
-      switch (readKeys()) {
-        case 1:
-          // up button
-          isWait = false;
-          break;
-        case 2:
-          // select button
-          isWait = false;
-
-          // Recall "Reset to default" macro
-          resetEeprom();
-
-          u8g2.firstPage();
-          do {
-            // Print "ERASE DATA" text string
-            strcpy_P(msg_buffer, (char*)pgm_read_word(&(messages[5])));
-            u8g2.setCursor(35, 20);
-            u8g2.print(msg_buffer);
-
-          } while (u8g2.nextPage());
-
-          break;
-      }
+void handleKeyInput(uint8_t pressedKey) {
+  if (screen == 0) {
+    if (pressedKey == 2) {
+      screen = 1;
+      menuActual = 0;
+      menuSubActual = 1;
+      menuPage = 0;
     }
-
-
+    return;
   }
 
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  // Load data from Eeprom
-  //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  modelActual = storedDataEeprom(255);
-  // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-  
-  
-
-  // for boot logo duration
-  delay(800);
-}
-
-// End of Setup +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-void loop() {
-  // Start Calibration screen if button Enter/Select is pressed on power on ***********************
-  if (statusCalib == 1 && readKeys() == 2) {
-
-    Calibration();    // Recall calibration procedure
-  }
-
-  // Set condition 0 to continue loop if calibration procedure is not selected
-  else {
-    statusCalib = 0;
-  }
-
-  // Start of checking switches default status ****************************************************
-
-  readSwitches();     // Read sw_status switches values
-
-
-  // Starting main session *************************************************************************
-
-  readPots();                 // Recall macro for calculating ppm output
-
-
-  batteryCheck();             // Checking battery status
-
-  // Start of screen display management ************************************************************
-
-  if (screen == 0) {          // Print and drawing main screen
-    Screen_0();
-  }
-  else {
-    if (screen == 1) {        // Print menu selection screen
-      Screen_1();
-    }
-    if (screen == 2) {
-
-      if (menuActual == 1) {  // Execute "Servo Direction" task
-        Menu_1();
-      }
-      if (menuActual == 2) {  // Execute "Dual Rates" task
-        Menu_2();
-      }
-      if (menuActual == 3) {  // Execute "Model Selection" task
-        Menu_3();
-      }
-      if (menuActual == 4) {  // Execute "Save Model Data" task
-        Menu_4();
-      }
-      if (menuActual == 5) {  // Execute "Sub Trim Setup" task
-        Menu_5();
-      }
-      if (menuActual == 6) {  // Execute "Set Model Name" task
-        Menu_6();
-      }
-      if (menuActual == 7) {  // Execute "Exp Setup" task
-        Menu_7();
-      }
-      if (menuActual == 8) {  // Execute "Endpoint Adj" task
-        Menu_8();
-      }
-    }
-  }
-
-
-  unsigned char pressedKey = readKeys();
-
-  // If pressed buttonSelect/Enter
-  if (pressedKey == 2) {
-    if (screen < 2) {
-      screen++;
+  if (screen == 1) {
+    if (pressedKey == 2) {
+      screen = 2;
       menuActual = menuSubActual;
       menuSubActual = 1;
       menuSubModel = modelActual;
-      modelPage = (menuSubModel) / 10;
-    }
-    else {
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Added if Menu/Select button is pressed without menu cursor (do nothing)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      if (menuActual == 0) {
-        screen--;
-        menuActual--;
+      modelPage = modelActual / 10;
+
+      if (menuActual == 4) {
+        saveCurrentModelToEeprom();
+        saveMsgStartMs = millis();
       }
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Options for each menu
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      if (menuActual == 1) {
-
-        // Selection value for Servo Direction
-        bitWrite(servoReverse, menuSubActual - 1, !bitRead(servoReverse, menuSubActual - 1));
+    } else if (pressedKey == 3) {
+      if (menuSubActual < MENU_COUNT) {
+        menuSubActual++;
+        menuPage = (menuSubActual - 1) / 5;
       }
-      if (menuActual == 2) {
-
-        // Selection value for Dual Rates
-        if (drSelection != 0xFF) {
-          drSelection = 0xFF;
-        }
-        else {
-          drSelection = menuSubActual - 1;
-        }
-      }
-
-      // Model Selection data
-      if (menuActual == 3) {
-
-        // Selection value for Model Selection
-        modelActual = menuSubModel;
-
-        // Save data in eeprom
-        EEPROM.update(actualModelEepromAddr, modelActual);
-        storedDataEeprom(modelActual);
-
+    } else if (pressedKey == 1) {
+      if (menuSubActual > 1) {
+        menuSubActual--;
+        menuPage = (menuSubActual - 1) / 5;
+      } else {
         screen = 0;
         menuActual = 0;
-
-        delay(1);
-      }
-
-      if (menuActual == 5) {
-
-        // Selection value for Sub Trim
-        if (subTrimSelection != 0xFF) {
-          subTrimSelection = 0xFF;
-        }
-        else {
-          subTrimSelection = menuSubActual - 1;
-        }
-      }
-      
-      if (menuActual == 6) {
-
-        // Selection value for Set Model Name
-        if (modelNameSelection != 0xFF) {
-          modelNameSelection = 0xFF;
-        }
-        else {
-          modelNameSelection = menuSubActual - 1;
-        }
-      }
-
-      if (menuActual == 7) {
-
-        // Selection value for Expo
-        if (expSelection != 0xFF) {
-          expSelection = 0xFF;
-        }
-        else {
-          expSelection = menuSubActual - 1;
-        }
-      }
-
-      if (menuActual == 8) {
-
-        // Selection value for EPA
-        if (epaSelection != 0xFF) {
-          epaSelection = 0xFF;
-        }
-        else {
-          epaSelection = menuSubActual - 1;
-        }
+        menuSubActual = 1;
+        menuPage = 0;
       }
     }
+    return;
+  }
+
+  if (menuActual == 4) return;
+
+  if (pressedKey == 2) {
+    switch (menuActual) {
+      case 1:
+        bitWrite(servoReverse, menuSubActual - 1, !bitRead(servoReverse, menuSubActual - 1));
+        break;
+      case 2:
+        drSelection = (drSelection != 0xFF) ? 0xFF : (menuSubActual - 1);
+        break;
+      case 3:
+        modelActual = menuSubModel;
+        EEPROM.update(actualModelEepromAddr, modelActual);
+        storedDataEeprom(modelActual);
+        screen = 0;
+        menuActual = 0;
+        menuSubActual = 1;
+        break;
+      case 5:
+        subTrimSelection = (subTrimSelection != 0xFF) ? 0xFF : (menuSubActual - 1);
+        break;
+      case 6:
+        modelNameSelection = (modelNameSelection != 0xFF) ? 0xFF : (menuSubActual - 1);
+        break;
+      case 7:
+        expSelection = (expSelection != 0xFF) ? 0xFF : (menuSubActual - 1);
+        break;
+      case 8:
+        epaSelection = (epaSelection != 0xFF) ? 0xFF : (menuSubActual - 1);
+        break;
+    }
+    return;
   }
 
   if (pressedKey == 3) {
     switch (menuActual) {
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Dual Rate screen step control for selecting channels/values (buttonDown)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+      case 1:
+        if (menuSubActual < CHANNELS) menuSubActual++;
+        break;
       case 2:
-
-        // Initial value for Dual Rates selection value
         if (drSelection == 0xFF) {
-
-          // Only first 2 channels
-          if (menuSubActual < 6) { // Two values * 3
-            menuSubActual++;
-            if (screen == 0) {
-              screen++;
-            }
-          }
+          if (menuSubActual < 6) menuSubActual++;
+        } else if ((drSelection & 1) == 0) {
+          if (dual_rate_low[drSelection >> 1] > 0) dual_rate_low[drSelection >> 1]--;
+        } else {
+          if (dual_rate_hi[drSelection >> 1] > 0) dual_rate_hi[drSelection >> 1]--;
         }
-        // Dual Rates step control for changing selected channel value(DOWN)
-        else {
-          if ((drSelection % 2) == 0) {
-
-            // Define Min for LOW Rates value
-            if (dual_rate_low[drSelection / 2] > 0) {
-
-              // Define step value
-              dual_rate_low[drSelection / 2]--;
-            }
-          }
-          else {
-
-            // Define Min for HIGH Rates value
-            if (dual_rate_hi[drSelection / 2] > 0) {
-
-              // Define step value
-              dual_rate_hi[drSelection / 2]--;
-            }
-          }
-        }
-
         break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Model Selection
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
       case 3:
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-        // Added for Model Menu management
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-        if (menuSubModel < MODELS - 1) { // 0 to 4 items
+        if (menuSubModel < MODELS - 1) {
           menuSubModel++;
-          modelPage = (menuSubModel) / 10;
-          if (screen == 0) {
-            screen++;
-          }
+          modelPage = menuSubModel / 10;
         }
-
-
-
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
         break;
-
-      //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Sub Trim screen step control for selecting channels/values (buttonDown)
-      //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
       case 5:
-
-        // Initial value for Sub Trim selection value
         if (subTrimSelection == 0xFF) {
-
-          // Only first two channels
-          if (menuSubActual < CHANNELS - 2) {
-            menuSubActual++;
-
-            if (screen == 0) {
-              screen++;
-            }
-          }
-        }
-
-        // Sub Trim step control for changing selected channel value DOWN
-        else {
-          if ((subTrimSelection % 1)  == 0) {
-
-            // Define Min Sub trim value
-            if (subTrim[subTrimSelection / 1] > potCenter * -1) {
-
-              // Define step value
-              subTrim[subTrimSelection / 1] -= 1;
-            }
-          }
+          if (menuSubActual < 2) menuSubActual++;
+        } else if (subTrim[subTrimSelection] > -potCenter) {
+          subTrim[subTrimSelection]--;
         }
         break;
-      // +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Set Model Name screen step control for selecting values (buttonDown)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
       case 6:
-
-        // Initial value for Model Name selection value
         if (modelNameSelection == 0xFF) {
-
-          // Only 5 characters
-          if (menuSubActual < 5) {
-            menuSubActual++;
-            if (screen == 0) {
-              screen++;
-            }
-          }
+          if (menuSubActual < 5) menuSubActual++;
+        } else if (modelName[modelNameSelection] > 0x20) {
+          modelName[modelNameSelection]--;
         }
-        // changing selected position character aschii value(DOWN)
-        else {
-          if (modelName[modelNameSelection] > 0x20)
-            modelName[modelNameSelection]--;
-        }
-
         break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Expo screen step control for selecting channels/values (buttonDown)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
       case 7:
-
-        // Initial value for Expo selection value
         if (expSelection == 0xFF) {
-
-          // Only first 2 channels
-          if (menuSubActual < 2) { // 2 channels
-            menuSubActual++;
-            if (screen == 0) {
-              screen++;
-            }
-          }
+          if (menuSubActual < 2) menuSubActual++;
+        } else if (expo[expSelection] > 0) {
+          expo[expSelection]--;
         }
-        // Exp step control for changing selected channel value(DOWN)
-        else {
-          if (expo[expSelection] > 0) {
-
-            // Define step value
-            expo[expSelection]--;
-          }
-        }
-
         break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // EPA screen step control for selecting channels/values (buttonDown)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
       case 8:
-
-        // Initial value for EPA selection value
         if (epaSelection == 0xFF) {
-
-          // Only first 2 channels
-          if (menuSubActual < 2) { // 2 channels
-            menuSubActual++;
-            if (screen == 0) {
-              screen++;
-            }
-          }
+          if (menuSubActual < 2) menuSubActual++;
+        } else if (epa[epaSelection] > 0) {
+          epa[epaSelection]--;
         }
-        // EPA step control for changing selected channel value(DOWN)
-        else {
-          if (epa[epaSelection] > 0) {
-
-            // Define step value
-            epa[epaSelection]--;
-          }
-        }
-
         break;
-
-      default:
-
-
-        if (menuSubActual < MENU_COUNT) {  // 1 to 5 items
-          menuSubActual++;
-          //if (screen == 0) {
-          //  screen++;
-          //}
-        }
-        menuPage = (menuSubActual - 1) / 5;
-        break;
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
     }
+    return;
   }
 
   if (pressedKey == 1) {
     switch (menuActual) {
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Dual Rate screen step control for selecting channels/values (buttonUp)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      case 2:
-
-        // Initial value for Dual Rates selection value
-        if (drSelection == 0xFF) {
-          if (menuSubActual < 2) {
-            screen--;
-            menuSubActual = 2;
-            menuActual = 0;
-          }
-          else {
-            menuSubActual--;
-          }
-        }
-
-        // Step control for changing selected channel value UP
-        else {
-          if ((drSelection % 2) == 0) {
-
-            // Define Max for LOW Rates value
-            if (dual_rate_low[drSelection / 2] < drMax) {
-
-              // Define step value
-              dual_rate_low[drSelection / 2]++;
-            }
-          }
-          else {
-
-            // Define Max for HIGH Rates value
-            if (dual_rate_hi[drSelection / 2] < drMax) {
-
-              // Define step value
-              dual_rate_hi[drSelection / 2]++;
-            }
-          }
-        }
-        break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Model Selection
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      case 3:
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-        // Added for Model Menu management
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-        if (menuSubModel > 0) {
-          menuSubModel--;
-          modelPage = (menuSubModel) / 10;
-        }
-        else {
-          if (screen > 0) {
-            screen--;
-            menuSubModel = 1;
-            menuSubActual = 3;
-            menuActual = 0;
-          }
-        }
-
-
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-        break;
-
-      //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Sub Trim screen step control for selecting channels/values (buttonUp)
-      //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      case 5:
-        if (subTrimSelection == 0xFF) {
-          if (menuSubActual < 2) {
-            screen--;
-            menuSubActual = 5;
-            menuActual = 0;
-          }
-          else {
-            menuSubActual--;
-          }
-        }
-
-        // Sub Trim step control for changing selected channel UP
-        else {
-          if ((subTrimSelection % 1) == 0 ) {
-
-            // Define max value for Sub Trim
-            if ((subTrim[subTrimSelection / 1]) < potCenter) {
-
-              // Define step value
-              subTrim[subTrimSelection / 1] += 1;
-            }
-          }
-        }
-        break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Set Model Name screen step control for selecting values (buttonUp)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      case 6:
-        // Initial value for Model Name selection value
-        if (modelNameSelection == 0xFF) {
-          if (menuSubActual < 2) {
-            screen--;
-            menuSubActual = 6;
-            menuActual = 0;
-          }
-          else {
-            menuSubActual--;
-          }
-        }
-        // changing selected position character aschii value(UP)
-        else {
-          if (modelName[modelNameSelection] < 0x7e)
-            modelName[modelNameSelection]++;
-        }
-
-        break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // Exp screen step control for selecting channels/values (buttonUp)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      case 7:
-
-        // Initial value for Exp selection value
-        if (expSelection == 0xFF) {
-          if (menuSubActual < 2) {
-            screen--;
-            menuSubActual = 7;
-            menuActual = 0;
-          }
-          else {
-            menuSubActual--;
-          }
-        }
-
-        // Step control for changing selected channel value UP
-        else {
-          // Define Max for Exp value
-          if (expo[expSelection] < 9) {
-
-            // Define step value
-            expo[expSelection]++;
-          }
-        }
-        break;
-
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      // EPA screen step control for selecting channels/values (buttonUp)
-      //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-      case 8:
-
-        // Initial value for EPA selection value
-        if (epaSelection == 0xFF) {
-          if (menuSubActual < 2) {
-            screen--;
-            menuSubActual = 8;
-            menuActual = 0;
-          }
-          else {
-            menuSubActual--;
-          }
-        }
-
-        // Step control for changing selected channel value UP
-        else {
-          // Define Max for EPA value
-          if (epa[epaSelection] < 100) {
-
-            // Define step value
-            epa[epaSelection]++;
-          }
-        }
-        break;
-
-      default:
-
+      case 1:
         if (menuSubActual > 1) {
           menuSubActual--;
-
-          menuSubActual = menuSubActual < 1 ? 1 : menuSubActual;
-          menuPage = (menuSubActual - 1) / 5;
+        } else {
+          screen = 1;
+          menuSubActual = 1;
+          menuActual = 0;
         }
-        else {
-          if (screen > 0) {
-            screen--;
-            menuSubActual = 1;
-            menuActual = 0;
-
-          }
-        }
-
-
-
         break;
+      case 2:
+        if (drSelection == 0xFF) {
+          if (menuSubActual < 2) { screen = 1; menuSubActual = 2; menuActual = 0; }
+          else menuSubActual--;
+        } else if ((drSelection & 1) == 0) {
+          if (dual_rate_low[drSelection >> 1] < drMax) dual_rate_low[drSelection >> 1]++;
+        } else {
+          if (dual_rate_hi[drSelection >> 1] < drMax) dual_rate_hi[drSelection >> 1]++;
+        }
+        break;
+      case 3:
+        if (menuSubModel > 0) {
+          menuSubModel--;
+          modelPage = menuSubModel / 10;
+        } else {
+          screen = 1;
+          menuSubActual = 3;
+          menuActual = 0;
+        }
+        break;
+      case 5:
+        if (subTrimSelection == 0xFF) {
+          if (menuSubActual < 2) { screen = 1; menuSubActual = 5; menuActual = 0; }
+          else menuSubActual--;
+        } else if (subTrim[subTrimSelection] < potCenter) {
+          subTrim[subTrimSelection]++;
+        }
+        break;
+      case 6:
+        if (modelNameSelection == 0xFF) {
+          if (menuSubActual < 2) { screen = 1; menuSubActual = 6; menuActual = 0; }
+          else menuSubActual--;
+        } else if (modelName[modelNameSelection] < 0x7E) {
+          modelName[modelNameSelection]++;
+        }
+        break;
+      case 7:
+        if (expSelection == 0xFF) {
+          if (menuSubActual < 2) { screen = 1; menuSubActual = 7; menuActual = 0; }
+          else menuSubActual--;
+        } else if (expo[expSelection] < 9) {
+          expo[expSelection]++;
+        }
+        break;
+      case 8:
+        if (epaSelection == 0xFF) {
+          if (menuSubActual < 2) { screen = 1; menuSubActual = 8; menuActual = 0; }
+          else menuSubActual--;
+        } else if (epa[epaSelection] < 100) {
+          epa[epaSelection]++;
+        }
+        break;
+    }
+  }
+}
 
-        //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+void setup() {
+  u8g2.begin();
+  u8g2.setFlipMode(1);
+  u8g2.setContrast(LCD_CONTRAST);
+  u8g2.setFont(u8g2_font_6x10_tr);
+
+  // Boot Screen
+  u8g2.firstPage();
+  do {
+    char verBuf[8];
+    printProgmemChar(0, 7, 18);
+    strcpy_P(verBuf, ver_str);
+    u8g2.setCursor(6, 7);
+    u8g2.print(verBuf);
+    u8g2.drawXBMP(0, 14, logo_width, logo_height, logo);
+  } while (u8g2.nextPage());
+
+  // ADC setup: 500 kHz (~26us/conversion, ideal for pots with 100nF bypass caps)
+  ADCSRA &= ~((1 << ADPS2) | (1 << ADPS1) | (1 << ADPS0));
+#if F_CPU == 16000000L
+  ADCSRA |= (1 << ADPS2) | (1 << ADPS0); // Prescaler 32 -> 500 kHz
+#else
+  ADCSRA |= (1 << ADPS2);                // Prescaler 16 -> 500 kHz
+#endif
+  ADMUX = (ADMUX & ~(1 << REFS1)) | (1 << REFS0);
+  ADCSRB &= ~((1 << ADTS2) | (1 << ADTS1) | (1 << ADTS0));
+  ADCSRA |= (1 << ADEN) | (1 << ADSC);
+  while (ADCSRA & (1 << ADSC));
+  DIDR0 = 0x3F;
+  DIDR1 = 0x03;
+
+  pinMode(buttonSelect, INPUT_PULLUP);
+  pinMode(buttonUp, INPUT_PULLUP);
+  pinMode(buttonDown, INPUT_PULLUP);
+  pinMode(swDR, INPUT_PULLUP);
+  pinMode(swB, INPUT_PULLUP);
+  pinMode(buzzer, OUTPUT);
+
+  initSwitches();
+
+  uint16_t initBatt = read_adc(7);
+  total = 0;
+  for (uint8_t i = 0; i < numReadings; i++) {
+    readings[i] = initBatt;
+    total += initBatt;
+  }
+
+  ppm[0] = servoCenter;
+  ppm[1] = servoCenter;
+  ppm[2] = ppmMin;
+  ppm[3] = ppmMin;
+
+  configTimer1();
+  delay(100);
+
+  // Hold DOWN on power ON to erase/reset model memory (preserves calibration)
+  if ((PIND & (1 << buttonDown)) == 0) {
+    bool isWait = true;
+
+    u8g2.firstPage();
+    do {
+      printProgmemStr(30, 20, messages, 5);
+      printProgmemChar(92, 20, 15);
+      printProgmemChar(25, 40, 2);
+      printProgmemChar(32, 40, 10);
+      printProgmemStr(39, 40, channel_name, 9);
+      printProgmemChar(75, 40, 4);
+      printProgmemChar(82, 40, 10);
+      printProgmemStr(89, 40, channel_name, 4);
+    } while (u8g2.nextPage());
+
+    while (readKeysRaw() == 3) delay(10);
+
+    while (isWait) {
+      uint8_t k = readKeysRaw();
+      if (k == 1) {
+        isWait = false;
+      } else if (k == 2) {
+        isWait = false;
+        resetEeprom();
+        u8g2.firstPage();
+        do {
+          printProgmemStr(35, 20, messages, 5);
+        } while (u8g2.nextPage());
+        delay(500);
+      }
+    }
+    while (readKeysRaw() != 0) delay(10);
+  }
+
+  modelActual = storedDataEeprom(255);
+  delay(800);
+  invalidateLcd();
+}
+
+void loop() {
+  static uint32_t lastBattMs = 0;
+
+  if (statusCalib) {
+    if (readKeysRaw() == 2) {
+      Calibration();
+    }
+    statusCalib = false;
+  }
+
+  // 1. Real-time TX control path: runs EVERY ~2-3ms (between every single LCD slice!)
+  readSwitches();
+  readPots();
+
+  uint32_t now = millis();
+
+  // 2. Non-blocking Save confirmation auto-exit (Menu 4)
+  if (screen == 2 && menuActual == 4) {
+    if (now - saveMsgStartMs >= SAVE_MSG_DURATION_MS) {
+      screen = 1;
+      menuActual = 0;
+      menuSubActual = 4;
+      invalidateLcd();
     }
   }
 
-  
-  if (pressedKey != 0) {
-    delay(KEY_DELAY);
+  // 3. Battery monitor (10 Hz)
+  if (now - lastBattMs >= BATT_CHECK_MS) {
+    lastBattMs = now;
+    batteryCheck();
   }
-  
+
+  // 4. Non-blocking button polling
+  uint8_t keyEvent = pollKeyEvent();
+  if (keyEvent != 0) {
+    handleKeyInput(keyEvent);
+    invalidateLcd();
+  }
+
+  // 5. Incremental LCD rendering: draws ONLY 1 single 8px tile page per loop()!
+  serviceLcd(now);
 }

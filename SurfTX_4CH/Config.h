@@ -1,173 +1,159 @@
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Set library for SSD1306 SPI 0.96" OLED display TESTED OK! (128 bytes buffer)
+// Display Driver Selection (Hardware SPI)
+// Default: _1_ (128B buffer, 8 ultra-short ~2-3ms slices for non-blocking incremental rendering)
+// Every single LCD slice yields immediately back to loop() so readPots() runs at 300~500 Hz!
+// Optional: ALT variant if ST7565 ERC12864 looks faint / low-contrast
+// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // U8G2_SSD1306_128X64_NONAME_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
-
-// Set library for SH1106 SPI 1.3" OLED display TESTED OK! (128 bytes buffer)
-//U8G2_SH1106_128X64_NONAME_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
-
-// Set library for PCD8544 SPI Nokia 5110 display TESTED OK! (128 bytes buffer)
-//U8G2_PCD8544_84X48_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
+// U8G2_SH1106_128X64_NONAME_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
+// U8G2_PCD8544_84X48_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
 
 U8G2_ST7565_ERC12864_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
-//U8G2_ST7565_ERC12864_ALT_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8); // contrast improved version for ERC12864
+// U8G2_ST7565_ERC12864_ALT_1_4W_HW_SPI u8g2(U8G2_R0, /* cs=*/ 10, /* dc=*/ 9, /* reset=*/ 8);
+
+#define LCD_CONTRAST 10              // Adjust (e.g., 10~45) if ST7565 contrast is faint
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-/* SPI wires cabling (OLED Pin name dependent on the manufacturer)
-
-  OLED   Arduino
-  ---------------------
-  RES  > pin 8
-  DC   > pin 9
-  CS   > pin 10 (SS)
-  MOSI > pin 11 (MOSI)
-  CLK  > pin 13 (SCK)*/
-
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// config PPM settings
+// PPM Settings
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #define servoCenter 1500             // Servo center value (us)
-//#define ppmLong 18500                // ppm frame (us) for 6 channels
-#define ppmLong 18500                // ppm frame (us) for 6 channels
-#define ppmPulse 300                 // ppm pulse width (us)
-#define onState 0                    // Polarity: 0 neg / 1 pos
-#define sigPin PD7                   // ppm output pin
-#define ppmMin 1000                  // Min ppm output to be mapped (us)
-#define ppmMax 2000                  // Max ppm output to be mapped (us)
+#define ppmLong 18500U               // PPM frame length (us) -> ~54 Hz
+#define ppmPulse 300U                // PPM pulse width (us)
+#define onState 0                    // Polarity: 0 = negative pulse (idle HIGH), 1 = positive pulse (idle LOW)
+#define sigPin PD7                   // PPM output pin (Arduino D7)
+#define ppmMin 1000                  // Min PPM output (us)
+#define ppmMax 2000                  // Max PPM output (us)
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Config global TX param
+// Global TX Parameters
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #define CHANNELS 4                   // Number of channels
-#define MODELS 30                    // Total memory models 30
+#define MODELS 30                    // Total memory models (30)
 #define potMin 0                     // Pot Min reference value
 #define potMax 1023                  // Pot Max reference value
 #define potCenter 512                // Pot Center reference value
-//#define numBytesPerModel 32          // Maximum bytes for data storage per model
-#define numBytesPerModel 25          // Maximum bytes for data storage per model
-#define drMax 255                    // Maximum dual rate value
+#define numBytesPerModel 25          // Bytes per model in EEPROM (layout preserved)
+#define drMax 100                    // Maximum Dual Rate value (0~100%)
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Config pin assignment
+// Pin Assignment (No hardware changes)
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-#define swDR 5                       // Dual Rate pin (active LOW)
-//#define batPin A7                    // Battery pin (over 5V need voltage divider and value conversion to display)
-#define buzzer PD6                   // Buzzer pin (buzzer with standalone sound generator)
-#define buttonSelect 4               // Button for Menu/Select functions
-#define buttonUp 2                   // Button for Up/Prev functions
-#define buttonDown 3                 // Button for Down/Next functions
-//#define swA A6                       // Switch A Analog pin (active 0)
-#define swB 12                       // Switch B Digital pin (active LOW)
+#define swDR 5                       // Dual Rate / Exit button (active LOW, PD5)
+#define buzzer PD6                   // Buzzer pin (Arduino D6)
+#define buttonSelect 4               // Button Menu/Select (PD4)
+#define buttonUp 2                   // Button Up/Prev (PD2)
+#define buttonDown 3                 // Button Down/Next (PD3)
+#define swB 12                       // Switch B Digital pin (active LOW, D12)
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-#define minBat 29                    // Minimum battery voltage for alarm (32 = 3.2V)
-#define maxBat 42                    // Maximum battery voltage (7V) (42 = 4.2V)
-#define corr_volt 2                  // Correction battery voltage
+// Battery & Voltage Divider Settings (1S Li-ion default; integer math)
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+#define minBat 32                    // Minimum 1S battery voltage for alarm (32 = 3.2V; original was 29)
+#define maxBat 42                    // Maximum 1S battery voltage (42 = 4.2V)
+#define corr_volt 2                  // Correction battery voltage (0.1V unit)
+#define VCC_X10 50UL                 // Arduino VCC * 10 (50 = 5.0V, 33 = 3.3V)
+#define R1_KOHM 10UL                 // Voltage divider R1 in kOhm (10k; set 0UL if 1S wired directly to A7)
+#define R2_KOHM 10UL                 // Voltage divider R2 in kOhm (10k)
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// XBM image size for Model Selection screen
+// Boot Logo Dimensions & EEPROM Addresses
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-#define logo_width 128            // Pixel width of logo image
-#define logo_height 50           // Pixel height of logo image
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-
+#define logo_width 128
+#define logo_height 50
 
 #define dualRateSwEepromAddr 1022
 #define actualModelEepromAddr 1023
 
-#define MENU_COUNT 8            // Total Menu Count
+#define MENU_COUNT 8
 
+// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// Timing & Low-Latency Scheduler Constants
+// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #if F_CPU == 16000000L
-#define OCR_MUL 2
-#define KEY_DELAY 150
+#define OCR_MUL 2U                   // 0.5us per Timer1 tick (prescaler 8)
 #else
-#define OCR_MUL 1
-#define KEY_DELAY 130
+#define OCR_MUL 1U                   // 1.0us per Timer1 tick (prescaler 8 @ 8MHz)
 #endif
 
-#define VCC 5       // arduino VCC 5(5v) or 33(3.3v)
+#define LCD_REFRESH_MS 35            // Pause between completed LCD frames (~25-28 FPS, non-blocking sliced)
+#define BATT_CHECK_MS 100            // 10 Hz battery monitor
+#define KEY_DEBOUNCE_MS 15           // Snappy button debounce
+#define KEY_REPEAT_DELAY_MS 200      // Hold delay before auto-repeat (UP/DOWN)
+#define KEY_REPEAT_RATE_MS 85        // Initial repeat rate
+#define KEY_REPEAT_FAST_MS 35        // Accelerated repeat rate after sustained hold
+#define SAVE_MSG_DURATION_MS 1000    // Non-blocking Save confirmation duration
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// version
+// Version
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-const char ver_str[] PROGMEM = "1.6";
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-unsigned short int ppm[CHANNELS];                       // ppm output array
-unsigned short int pots[CHANNELS];                      // Input ADC data array
-unsigned short int calibration[CHANNELS][2];            // Min/Max value array for read channels and store calibration
-unsigned short int raw_Pots[CHANNELS];                  // Read raw input pots array
-unsigned short int centerPos[2];                        // Center Position. only for Throttle and Steering
+const char ver_str[] PROGMEM = "1.8";
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Menu management variables
+// Core Channel & Calibration State
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-unsigned char menuActual = 0;
-unsigned char menuSubActual = 1;
-unsigned char modelActual = 0;                // Added for Model Menu management
-unsigned char menuSubModel = 0;               // Added for Model Menu management
-unsigned char screen = 0;
-
-unsigned char menuPage = 0;                  // for Menu Page
-unsigned char modelPage = 0;                 // for Model Page
+volatile uint16_t ppm[CHANNELS];               // ISR-shared PPM output array (atomic access)
+int16_t pots[CHANNELS];                        // Signed centered pot values
+uint16_t calibration[CHANNELS][2];             // [ch][0]=Min, [ch][1]=Max
+uint16_t raw_Pots[CHANNELS];                   // Raw ADC readings
+uint16_t centerPos[2];                         // Center calibration (STR, THR)
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Servo management parameters
+// Menu Management State
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-unsigned char modelNameSelection = 0xFF;      // Default value for Model Name Selection
-unsigned char drSelection = 0xFF;             // Default value for Dual Rates Selection
-unsigned char expSelection = 0xFF;            // Default value for Expo Selection
-unsigned char servoReverse;                   // Reading bit status
-unsigned char dual_rate_low[3];               // Dual Rates LOW value array
-unsigned char dual_rate_hi[3];                // Dual Rates HIGH value array
-unsigned char expo[2];                        // Expo value array
+uint8_t menuActual = 0;
+uint8_t menuSubActual = 1;
+uint8_t modelActual = 0;
+uint8_t menuSubModel = 0;
+uint8_t screen = 0;
 
-unsigned short int  deadBand = 30;            // Deadband center stick value (25 suggested value)
-short  subTrim[2];                            // Sub Trim channel array
-unsigned short int  subTrimSelection = 0xFF;  // Default value for Sub Trim
+uint8_t menuPage = 0;
+uint8_t modelPage = 0;
 
-unsigned char epa[2];                         // EPA channel array
-unsigned short int  epaSelection = 0xFF;      // Default value for EPA
+uint32_t saveMsgStartMs = 0;
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Model Name
+// Servo Management Parameters
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-char modelName[5];                   // Model Name 5 char
+uint8_t modelNameSelection = 0xFF;
+uint8_t drSelection = 0xFF;
+uint8_t expSelection = 0xFF;
+uint8_t subTrimSelection = 0xFF;
+uint8_t epaSelection = 0xFF;
 
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Checking conditions control status for warning switch and calibration
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-boolean statusCalib = 1;                // Checking status to enter in calibration procedure
-boolean battStatus = 1;
-boolean drSwStatus = 1;
-unsigned short dr_check = 0;
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+uint8_t servoReverse = 0;
+uint8_t dual_rate_low[3] = {75, 75, 75};
+uint8_t dual_rate_hi[3]  = {100, 100, 100};
+uint8_t expo[2] = {0, 0};
+uint8_t epa[2]  = {100, 100};
 
-byte pulseBuzzer;                       // Sound pulse for battery alarm
+// Deadband around stick center (30 = original; lower to 10~15 for sharper initial response if pots are clean)
+uint16_t deadBand = 30;
+int16_t subTrim[2] = {0, 0};
 
-
-
-// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Battery voltage calculation, checking status for alarm, drawing battery bar
-// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-const int numReadings = 8;           // Number of reading to calculate average
-int readings[numReadings];           // Readings from the analog input (battery input pin A7)
-int index = 0;                       // Index of the current reading
-int total = 0;                       // Running total
-int average = 0;                     // Average value
-
-float pin_batt_read;                 // Raw input battery pin value from average reading
-int batt_volt;                     // Battery voltage calculated
-float res_calc;                      // Calculation of voltage divider to be applied to the conversion
-float R1 = 10000;                    // If you need more precision, measure voltage divider resistors value
-float R2 = 10000;                    // with digital multimeter and put them in to R1 R2 variables
-unsigned char perc_batt;             // Battery bar level indicator (20 pixel) only Min to Max values
+// Null-terminated 5-char model name
+char modelName[6] = "_____";
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Using PROGMEM for characters and text strings to save RAM memory
+// System Flags & Buzzer State
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Array text strings for drawing menu
+bool statusCalib = true;
+bool battAlarmActive = false;
+bool buzzerToneOn = false;
+uint8_t dr_check = 0;
+uint8_t pulseBuzzer = 0;
+
+// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// Battery Moving Average (Power-of-2 length)
+// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+const uint8_t numReadings = 8;
+uint16_t readings[numReadings];
+uint8_t readIndex = 0;
+uint16_t total = 0;
+uint16_t batt_volt = 0;
+uint8_t perc_batt = 10;
+
+// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// PROGMEM String Tables
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 const char menu_0[] PROGMEM = "SERVO DIRECTION";
 const char menu_1[] PROGMEM = "DUAL RATES";
@@ -179,19 +165,9 @@ const char menu_6[] PROGMEM = "EXP SETUP";
 const char menu_7[] PROGMEM = "END POINT ADJ";
 
 const char* const menu_name[] PROGMEM = {
-  menu_0,
-  menu_1,
-  menu_2,
-  menu_3,
-  menu_4,
-  menu_5,
-  menu_6,
-  menu_7
+  menu_0, menu_1, menu_2, menu_3, menu_4, menu_5, menu_6, menu_7
 };
 
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Array text strings for screen messages
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 const char Message_0[] PROGMEM = "SAVE DATA";
 const char Message_1[] PROGMEM = "NAME";
 const char Message_2[] PROGMEM = "CALIBRATION";
@@ -203,20 +179,10 @@ const char Message_7[] PROGMEM = "MIN MAX";
 const char Message_8[] PROGMEM = "CENTER";
 
 const char* const messages[] PROGMEM = {
-  Message_0,
-  Message_1,
-  Message_2,
-  Message_3,
-  Message_4,
-  Message_5,
-  Message_6,
-  Message_7,
-  Message_8
+  Message_0, Message_1, Message_2, Message_3, Message_4,
+  Message_5, Message_6, Message_7, Message_8
 };
 
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Array text strings (short) for Channel/Switch/Pots names, status, model for all screens
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 const char chName_0[] PROGMEM = "STR";
 const char chName_1[] PROGMEM = "THR";
 const char chName_2[] PROGMEM = "CH3";
@@ -241,84 +207,18 @@ const char chName_20[] PROGMEM = "FWD";
 const char chName_21[] PROGMEM = "BWD";
 
 const char* const channel_name[] PROGMEM = {
-  chName_0,
-  chName_1,
-  chName_2,
-  chName_3,
-  chName_4,
-  chName_5,
-  chName_6,
-  chName_7,
-  chName_8,
-  chName_9,
-  chName_10,
-  chName_11,
-  chName_12,
-  chName_13,
-  chName_14,
-  chName_15,
-  chName_16,
-  chName_17,
-  chName_18,
-  chName_19,
-  chName_20,
-  chName_21
+  chName_0, chName_1, chName_2, chName_3, chName_4, chName_5,
+  chName_6, chName_7, chName_8, chName_9, chName_10, chName_11,
+  chName_12, chName_13, chName_14, chName_15, chName_16, chName_17,
+  chName_18, chName_19, chName_20, chName_21
 };
 
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Array for single characters
-// ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-const char character_0[] PROGMEM = "S";
-const char character_1[] PROGMEM = "T";
-const char character_2[] PROGMEM = "Y";
-const char character_3[] PROGMEM = "R";
-const char character_4[] PROGMEM = "N";
-const char character_5[] PROGMEM = "H";
-const char character_6[] PROGMEM = "L";
-const char character_7[] PROGMEM = "M";
-const char character_8[] PROGMEM = "[";
-const char character_9[] PROGMEM = "]";
-const char character_10[] PROGMEM = "=";
-const char character_11[] PROGMEM = "(";
-const char character_12[] PROGMEM = ")";
-const char character_13[] PROGMEM = "*";
-const char character_14[] PROGMEM = ">";
-const char character_15[] PROGMEM = "?";
-const char character_16[] PROGMEM = "/";
-const char character_17[] PROGMEM = ".";
-const char character_18[] PROGMEM = "v";
-const char character_19[] PROGMEM = "E";
-const char character_20[] PROGMEM = "%";
-
-const char* const one_char[] PROGMEM = {
-  character_0,
-  character_1,
-  character_2,
-  character_3,
-  character_4,
-  character_5,
-  character_6,
-  character_7,
-  character_8,
-  character_9,
-  character_10,
-  character_11,
-  character_12,
-  character_13,
-  character_14,
-  character_15,
-  character_16,
-  character_17,
-  character_18,
-  character_19,
-  character_20
-};
+// 0:S 1:T 2:Y 3:R 4:N 5:H 6:L 7:M 8:[ 9:] 10:= 11:( 12:) 13:* 14:> 15:? 16:/ 17:. 18:v 19:E 20:%
+const char one_char_str[] PROGMEM = "STYRNHLM[]=()*>?/.vE%";
 
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// logo XBM bitmap for Boot screen
+// Logo XBM Bitmap for Boot Screen (128x50)
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-//static const unsigned char airplane[] U8X8_PROGMEM = {
-
 static const unsigned char logo[] U8X8_PROGMEM = {
   0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
   0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,

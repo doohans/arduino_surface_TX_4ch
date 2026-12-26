@@ -1,49 +1,47 @@
-// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Macro for read switch status definitions (sw_status)
-// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-bool isFirstDrCheck = true;
-void readSwitches() {
+// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// Debounced D/R (EXIT) button handler (active LOW, press-edge triggered)
+// +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+static bool drPrevStablePressed = false;
 
-  // excute only one time after drSw is up.
-  if (drSwStatus == 1 && !bit_is_clear(PIND, swDR)) {
-    //dr button pushed
-    drSwStatus = !drSwStatus;
-    
+void initSwitches() {
+  drPrevStablePressed = bit_is_clear(PIND, swDR);
+}
+
+void readSwitches() {
+  static bool drLastRaw = false;
+  static uint32_t drLastBounceMs = 0;
+
+  uint32_t now = millis();
+  bool rawPressed = bit_is_clear(PIND, swDR);
+
+  if (rawPressed != drLastRaw) {
+    drLastRaw = rawPressed;
+    drLastBounceMs = now;
+    return;
+  }
+
+  if (now - drLastBounceMs < KEY_DEBOUNCE_MS) {
+    return;
+  }
+
+  if (rawPressed && !drPrevStablePressed) {
     if (screen != 0) {
-      //DR btn can be cancle button. go main screen.
       screen = 0;
       menuSubActual = 1;
       menuActual = 0;
-      menuPage=0;
+      menuPage = 0;
 
       drSelection = 0xFF;
       subTrimSelection = 0xFF;
       modelNameSelection = 0xFF;
       expSelection = 0xFF;
       epaSelection = 0xFF;
-      
-      return;
+    } else {
+      dr_check = (dr_check < 2) ? (dr_check + 1) : 0;
+      EEPROM.update(dualRateSwEepromAddr, dr_check);
     }
-
-    if (isFirstDrCheck) {
-      isFirstDrCheck = !isFirstDrCheck;
-      return;
-    }
-
-    if (dr_check < 2)
-      dr_check++;
-    else
-      dr_check = 0;
-
-    // dual rate sw status
-    EEPROM.update(dualRateSwEepromAddr, dr_check);
-
-
+    invalidateLcd();
   }
 
-  if (bit_is_clear(PIND, swDR)) {
-    //dr button up
-    drSwStatus = 1;;
-  }
-
+  drPrevStablePressed = rawPressed;
 }
